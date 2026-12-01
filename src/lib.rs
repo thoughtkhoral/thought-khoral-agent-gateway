@@ -27,3 +27,5 @@ pub use room_client::{RoomClientError, RoomGatewayClient};
 pub mod conversation_catalog;
 pub mod conversation_dispatcher;
 pub mod conversation_validation;
+
+pub mod pi_mediator;
