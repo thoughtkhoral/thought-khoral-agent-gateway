@@ -219,7 +219,11 @@ async fn run_platform_room_fixture() {
     )
     .unwrap();
     let stop = std::path::Path::new(fixture["stop"].as_str().unwrap());
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
+    let seconds = fixture["timeoutSeconds"]
+        .as_u64()
+        .unwrap_or(45)
+        .clamp(1, 225);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
     while !stop.is_file() {
         assert!(
             tokio::time::Instant::now() < deadline,
