@@ -1,5 +1,12 @@
 # ThoughtKhoral agent gateway
 
+## Implementation status
+
+The canonical gateway provides the deterministic Reference Agent path and the
+opt-in Codex mediator. The dedicated Pi dispatcher is available on the local
+`pi-room-mediator` candidate.
+[Project specifications](.ai/specs/README.md#current-applicability) · [Documentation index](docs/README.md)
+
 [Project documentation](docs/README.md) · [Documentation requirements](.ai/specs/what/public-documentation.md)
 
 ## Current workspace context — 2026-11-20

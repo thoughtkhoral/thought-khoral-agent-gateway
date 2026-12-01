@@ -1,5 +1,12 @@
 # ThoughtKhoral agent gateway specifications
 
+## Current applicability
+
+The canonical gateway provides the deterministic reference path and pinned
+Codex mediator. The standalone Pi dispatcher is on local branch
+`pi-room-mediator`.
+[Workspace source and acceptance map](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md)
+
 ## Current workspace state — 2026-11-20
 
 Conversation v1.1 is published and the released broker/UI consumers and packaged profile are verified on local branches. This mediator retains its compatible published-v1.0 pin and runtime baseline `48a72bc`; no new mediator code or authority is introduced. Native/package/synthetic preparation evidence does not close assembled-stack/private-DNS/browser/live-provider gates. The deterministic reference-agent path and deferred remote/MCP boundary remain unchanged.

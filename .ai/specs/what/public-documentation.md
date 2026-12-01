@@ -24,6 +24,10 @@ apply. Documentation cannot approve implementation, publication or activation.
 
 ## Acceptance criteria
 
+- Describe the Pi dispatcher on its local candidate, including workload
+  authentication, worker receipt recovery and its separate text-turn
+  protocol. Keep its fixture evidence distinct from the deterministic
+  reference agent and Codex mediation.
 - Update applicable documentation specs and accepted evidence first, then
   maintain these authored Markdown pages. CI validates; it does not generate
   prose or rewrite specifications.
