@@ -1,5 +1,19 @@
 # ThoughtKhoral agent gateway specifications
 
+## Pi room text-turn candidate
+
+The local `pi-room-mediator` candidate claims authenticated broker tasks and
+invokes the pinned Pi SDK worker. It recovers a durable worker receipt after
+uncertain delivery and retries broker acknowledgements. Nine unit tests and
+the disposable platform fixture passed at `b7e1377`.
+
+The dispatcher binds the task ID, room, agent and context digest to the
+durable worker receipt. Workload authorization uses a dedicated broker
+audience and a separate worker credential. Recovery after uncertain delivery
+reads the receipt before submitting a terminal result.
+[Dispatcher source](../../src/pi_mediator.rs)
+[Workspace source and acceptance map](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md)
+
 ## Current workspace state — 2026-11-20
 
 Conversation v1.1 is published and the released broker/UI consumers and packaged profile are verified on local branches. This mediator retains its compatible published-v1.0 pin and runtime baseline `48a72bc`; no new mediator code or authority is introduced. Native/package/synthetic preparation evidence does not close assembled-stack/private-DNS/browser/live-provider gates. The deterministic reference-agent path and deferred remote/MCP boundary remain unchanged.
