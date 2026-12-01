@@ -191,3 +191,41 @@ async fn verify_recovery(retains_receipt: bool, failed: bool) {
 }
 
 use std::os::unix::fs::DirBuilderExt;
+
+/// Drive the production dispatcher against the external disposable broker and worker.
+#[tokio::test]
+#[ignore = "requires the platform's disposable Pi room fixture"]
+async fn run_platform_room_fixture() {
+    let path = std::env::var_os("THOUGHT_KHORAL_PI_FIXTURE_FILE").unwrap();
+    let file = std::fs::File::open(path).unwrap();
+    let fixture: Value = serde_json::from_reader(file).unwrap();
+    let endpoint = |field| {
+        let url = Url::parse(fixture[field].as_str().unwrap()).unwrap();
+        assert_eq!(url.scheme(), "http");
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert_eq!(url.path(), "/");
+        assert!(url.username().is_empty() && url.password().is_none());
+        url
+    };
+    let broker = RoomGatewayClient::with_fixture_token(
+        endpoint("broker"),
+        fixture["workloadToken"].as_str().unwrap(),
+    );
+    let mut mediator = PiMediator::new(
+        broker,
+        endpoint("worker"),
+        fixture["workerSecret"].as_str().unwrap().to_owned(),
+        std::path::Path::new(fixture["stateDir"].as_str().unwrap()),
+    )
+    .unwrap();
+    let stop = std::path::Path::new(fixture["stop"].as_str().unwrap());
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
+    while !stop.is_file() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "platform fixture did not finish"
+        );
+        mediator.tick().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
