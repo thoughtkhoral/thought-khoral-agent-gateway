@@ -354,16 +354,15 @@ impl PiMediator {
             .json(&pending.claim.input)
             .send()
             .await;
-        if let Ok(response) = sent
-            && response.status() == StatusCode::OK
-        {
-            let result = response_json(response).await?;
-            pending.claim.validate_result(&result)?;
-            pending.result = Some(result);
-            self.checkpoint.save(&pending)?;
-            return self.publish(&pending).await;
-        }
-        Ok(())
+        let response = match sent {
+            Ok(response) if response.status() == StatusCode::OK => response,
+            _ => return Ok(()),
+        };
+        let result = response_json(response).await?;
+        pending.claim.validate_result(&result)?;
+        pending.result = Some(result);
+        self.checkpoint.save(&pending)?;
+        self.publish(&pending).await
     }
 
     async fn can_dispatch(&self, pending: &Pending) -> Result<bool, PiError> {
