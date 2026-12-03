@@ -2,11 +2,12 @@
 
 ## Implementation status
 
-The `pi-room-mediator` candidate claims Pi room tasks with its dedicated
-workload identity, dispatches them to the SDK worker and recovers bound
-receipts after uncertain delivery. Its two-human mock fixture passed at
-`b7e1377`.
-[Project specifications](.ai/specs/README.md#pi-room-text-turn-candidate) · [Documentation index](docs/README.md)
+The canonical gateway provides the deterministic Reference Agent path and the
+opt-in Codex mediator. The standalone Pi mediator claims room tasks with its
+dedicated workload identity, dispatches them to the SDK worker, and recovers
+bound receipts after uncertain delivery. Its two-human mock fixture passed on
+candidate commit `b7e1377`.
+[Project specifications](.ai/specs/README.md#current-applicability) · [Documentation index](docs/README.md)
 
 [Project documentation](docs/README.md) · [Documentation requirements](.ai/specs/what/public-documentation.md)
 

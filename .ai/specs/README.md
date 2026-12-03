@@ -1,18 +1,24 @@
 # ThoughtKhoral agent gateway specifications
 
+## Current applicability
+
+The canonical gateway provides the deterministic Reference Agent path and the
+pinned Codex mediator. This source tree also includes the standalone Pi
+dispatcher for the opt-in room text-turn profile.
+[Workspace source and acceptance map](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md)
+
 ## Pi room text-turn candidate
 
-The local `pi-room-mediator` candidate claims authenticated broker tasks and
-invokes the pinned Pi SDK worker. It recovers a durable worker receipt after
-uncertain delivery and retries broker acknowledgements. Nine unit tests and
-the disposable platform fixture passed at `b7e1377`.
+The Pi dispatcher claims authenticated broker tasks and invokes the pinned
+Pi SDK worker. It recovers a durable worker receipt after uncertain delivery
+and retries broker acknowledgements. Nine unit tests and the disposable
+platform fixture passed on candidate commit `b7e1377`.
 
 The dispatcher binds the task ID, room, agent and context digest to the
 durable worker receipt. Workload authorization uses a dedicated broker
 audience and a separate worker credential. Recovery after uncertain delivery
 reads the receipt before submitting a terminal result.
 [Dispatcher source](../../src/pi_mediator.rs)
-[Workspace source and acceptance map](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md)
 
 ## Current workspace state — 2026-11-20
 

@@ -24,7 +24,7 @@ apply. Documentation cannot approve implementation, publication or activation.
 
 ## Acceptance criteria
 
-- Describe the Pi dispatcher on its local candidate, including workload
+- Describe the opt-in Pi dispatcher, including workload
   authentication, worker receipt recovery and its separate text-turn
   protocol. Keep its fixture evidence distinct from the deterministic
   reference agent and Codex mediation.
