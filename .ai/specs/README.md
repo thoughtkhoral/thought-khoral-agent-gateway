@@ -2,17 +2,32 @@
 
 ## Current applicability
 
-The canonical gateway provides the deterministic reference path and pinned
-Codex mediator. The standalone Pi dispatcher is on local branch
-`pi-room-mediator`.
+The canonical gateway provides the deterministic Reference Agent path and the
+pinned Codex mediator. This source tree also includes the standalone Pi
+dispatcher for the opt-in room text-turn profile.
 [Workspace source and acceptance map](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md)
 
-## Current workspace state — 2026-11-20
+## Pi room text-turn candidate
 
-Conversation v1.1 is published and the released broker/UI consumers and packaged profile are verified on local branches. This mediator retains its compatible published-v1.0 pin and runtime baseline `48a72bc`; no new mediator code or authority is introduced. Native/package/synthetic preparation evidence does not close assembled-stack/private-DNS/browser/live-provider gates. The deterministic reference-agent path and deferred remote/MCP boundary remain unchanged.
+The Pi dispatcher claims authenticated broker tasks and invokes the pinned
+Pi SDK worker. It recovers a durable worker receipt after uncertain delivery
+and retries broker acknowledgements. Nine unit tests and the disposable
+platform fixture passed on candidate commit `b7e1377`.
 
-Runtime source and contract pins are unchanged. Exact clean pinned-source
-snapshots were retained before this documentation-only checkout advanced.
+The dispatcher binds the task ID, room, agent and context digest to the
+durable worker receipt. Workload authorization uses a dedicated broker
+audience and a separate worker credential. Recovery after uncertain delivery
+reads the receipt before submitting a terminal result.
+[Dispatcher source](../../src/pi_mediator.rs)
+
+<a id="current-workspace-state--2026-11-20"></a>
+
+## Codex workspace checkpoint — 2026-11-20
+
+Conversation v1.1 is published and the released broker/UI consumers and packaged profile are verified on local branches. At this checkpoint the Codex mediator retained its compatible published-v1.0 pin and runtime baseline `48a72bc`. Native/package/synthetic preparation evidence does not close assembled-stack/private-DNS/browser/live-provider gates. The deterministic reference-agent path and deferred remote/MCP boundary remain unchanged.
+
+Exact clean snapshots preserved the runtime source and contract pins for this
+Codex checkpoint.
 
 See the [root workspace authority](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md) for exact source/release
 identities, preserved source snapshots and remaining gates. Documentation-only

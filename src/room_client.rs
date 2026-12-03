@@ -91,14 +91,48 @@ pub struct RoomGatewayClient {
 
 impl RoomGatewayClient {
     pub fn from_config(config: &GatewayConfig) -> Result<Self, RoomClientError> {
-        let token_provider = Arc::new(ClientCredentialsTokenProvider::new(
+        Self::with_credentials(
+            config.room_gateway_origin().clone(),
             config.client_credentials().clone(),
-        )?);
+        )
+    }
+
+    pub(crate) fn with_credentials(
+        origin: crate::config::RoomGatewayOrigin,
+        credentials: ClientCredentialsConfig,
+    ) -> Result<Self, RoomClientError> {
         Ok(Self {
-            origin: config.room_gateway_origin().as_url().clone(),
+            origin: origin.as_url().clone(),
             client: secure_http_client()?,
-            token_provider,
+            token_provider: Arc::new(ClientCredentialsTokenProvider::new(credentials)?),
         })
+    }
+
+    pub(crate) async fn text_turn_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        lease: Option<Uuid>,
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response, RoomClientError> {
+        let mut request = self
+            .authorized(self.client.request(
+                method,
+                self.endpoint(&format!("internal/room-text-turns/v1/{path}"))?,
+            ))
+            .await?;
+        if let Some(lease) = lease {
+            request = request.header(LEASE_TOKEN_HEADER, lease.to_string());
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        Ok(request.send().await?)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_fixture_token(origin: Url, token: &str) -> Self {
+        Self::for_test(origin, Arc::new(StaticServiceTokenProvider::new(token)))
     }
 
     /// Loopback DNS injection for protocol fixtures; endpoint authorities remain pinned.
@@ -240,7 +274,7 @@ impl RoomGatewayClient {
     }
 }
 
-fn secure_http_client() -> Result<Client, RoomClientError> {
+pub(crate) fn secure_http_client() -> Result<Client, RoomClientError> {
     Client::builder()
         // Workload secrets must not be sent to a host configured through the
         // ambient HTTP(S)_PROXY environment.

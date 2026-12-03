@@ -52,6 +52,21 @@ impl ClientCredentialsConfig {
     }
 }
 
+pub(crate) fn pi_room_client_config(
+    origin: &str,
+    token_url: &str,
+    client_secret: String,
+) -> Result<(RoomGatewayOrigin, ClientCredentialsConfig), ConfigError> {
+    Ok((
+        parse_trusted_room_gateway_origin(origin)?,
+        ClientCredentialsConfig {
+            token_url: parse_token_url(token_url)?,
+            client_id: "thought-khoral-pi-mediator".to_owned(),
+            client_secret,
+        },
+    ))
+}
+
 impl std::fmt::Debug for ClientCredentialsConfig {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
