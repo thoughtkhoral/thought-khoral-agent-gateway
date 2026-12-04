@@ -70,3 +70,7 @@ runtime work starts.
 - Agent-to-agent task invocation
 - Browser-embedded or ThoughtKhoral-owned human-in-the-loop forms
 - Direct agent access to room storage, decisions, or memory-engine storage
+
+## Multi-agent MVP extension
+
+[Decision 010](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/decisions/010-controlled-multi-agent-mvp.md) defines a separate path for controlled agents. Mediate explicit workload task requests and results across admitted agents using their versioned interfaces. Bind every invocation and result to the room, task, requesting agent, and executing agent identified by the broker. The exclusions above apply to the deterministic reference foundation.
