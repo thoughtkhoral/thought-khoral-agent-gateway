@@ -53,6 +53,17 @@ impl RoomSkillClaim {
         &self.packet
     }
 
+    pub(crate) fn saved_lease(&self) -> RoomSkillLease {
+        RoomSkillLease {
+            issuer: self.issuer.clone(),
+            lease_token: self.lease_token,
+            task_id: self.packet.task_id,
+            agent_id: self.packet.agent_id,
+            context_digest: self.packet.canonical_sha256.clone(),
+            expires_at: self.packet.expires_at,
+        }
+    }
+
     pub fn prepare_completion(
         &self,
         update_id: Uuid,
@@ -99,6 +110,17 @@ pub struct RoomSkillCompletion {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RoomSkillLease {
+    issuer: String,
+    lease_token: Uuid,
+    pub(crate) task_id: Uuid,
+    pub(crate) agent_id: Uuid,
+    context_digest: String,
+    pub(crate) expires_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CompletionSubmission {
     update_id: Uuid,
     task_id: Uuid,
@@ -107,6 +129,30 @@ struct CompletionSubmission {
     context_revision: u64,
     context_digest: String,
     outcome: RoomSkillOutcome,
+}
+
+#[cfg(unix)]
+impl RoomSkillCompletion {
+    pub(crate) fn rebind(&self, claim: &RoomSkillClaim) -> Result<Self, RoomClientError> {
+        let packet = claim.packet();
+        if self.issuer != claim.issuer
+            || self.submission.task_id != packet.task_id
+            || self.submission.agent_id != packet.agent_id
+            || self.submission.room_id != packet.room_id
+            || self.submission.context_revision != packet.context_revision
+        {
+            return Err(RoomClientError::InvalidRoomSkillCompletion);
+        }
+        claim.prepare_completion(self.submission.update_id, self.submission.outcome.clone())
+    }
+
+    pub(crate) fn matches_lease(&self, lease: &RoomSkillLease) -> bool {
+        self.issuer == lease.issuer
+            && self.lease_token == lease.lease_token
+            && self.submission.task_id == lease.task_id
+            && self.submission.agent_id == lease.agent_id
+            && self.submission.context_digest == lease.context_digest
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -195,24 +241,32 @@ impl RoomGatewayClient {
         &self,
         previous: &RoomSkillClaim,
     ) -> Result<RoomSkillClaim, RoomClientError> {
-        self.require_room_skill_issuer(&previous.issuer)?;
-        let packet = previous.packet();
+        self.resume_room_skill_context(&previous.saved_lease())
+            .await
+    }
+
+    pub(crate) async fn resume_room_skill_context(
+        &self,
+        lease: &RoomSkillLease,
+    ) -> Result<RoomSkillClaim, RoomClientError> {
+        self.require_room_skill_issuer(&lease.issuer)?;
         let response = self
             .room_skill_request(
                 Method::GET,
-                &format!("{}/context", packet.task_id),
-                Some(previous.lease_token),
+                &format!("{}/context", lease.task_id),
+                Some(lease.lease_token),
                 None,
             )
             .await?;
         let current = validate_claim(
             read_response(response).await?,
-            packet.agent_id,
+            lease.agent_id,
             self.origin.as_str(),
         )?;
-        if current.lease_token != previous.lease_token
-            || current.packet.task_id != packet.task_id
-            || current.packet.canonical_sha256 != packet.canonical_sha256
+        if current.lease_token != lease.lease_token
+            || current.packet.task_id != lease.task_id
+            || current.packet.canonical_sha256 != lease.context_digest
+            || current.packet.expires_at != lease.expires_at
         {
             return Err(RoomClientError::InvalidRoomSkillResponse);
         }

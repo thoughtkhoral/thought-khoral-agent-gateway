@@ -23,6 +23,168 @@ use super::{
 };
 use crate::conversation_validation::canonical_bytes;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn dispatcher_recovers_worker_and_broker_responses_without_starting_twice() {
+    use super::room_skills::{RoomSkill, RoomSkillPacket};
+    use crate::room_skill_dispatcher::{
+        RoomSkillDispatcher, RoomSkillWorker, WorkerBinding, WorkerReceipt, WorkerUnavailable,
+    };
+    use async_trait::async_trait;
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Clone)]
+    struct Worker {
+        agent: Uuid,
+        starts: Arc<AtomicUsize>,
+        lookups: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl RoomSkillWorker for Worker {
+        fn agent_id(&self) -> Uuid {
+            self.agent
+        }
+        fn supports(&self, skill: RoomSkill) -> bool {
+            skill == RoomSkill::SummarizeContext
+        }
+        async fn receipt(
+            &self,
+            binding: &WorkerBinding,
+        ) -> Result<WorkerReceipt, WorkerUnavailable> {
+            if self.lookups.fetch_add(1, Ordering::SeqCst) < 2 {
+                return Ok(WorkerReceipt::Absent);
+            }
+            Ok(WorkerReceipt::Terminal(
+                binding.clone(),
+                RoomSkillOutcome::Succeeded {
+                    text: "Recovered result".into(),
+                    citations: vec![],
+                    delegation: None,
+                },
+            ))
+        }
+        async fn start(
+            &self,
+            binding: &WorkerBinding,
+            packet: &RoomSkillPacket,
+        ) -> Result<WorkerReceipt, WorkerUnavailable> {
+            assert_eq!(binding.task_id, packet.task_id);
+            assert_eq!(binding.agent_id, self.agent);
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            Err(WorkerUnavailable)
+        }
+    }
+
+    let claim = summary_claim();
+    let mut renewed = claim.clone();
+    let issued_at: chrono::DateTime<Utc> =
+        serde_json::from_value(claim["packet"]["issuedAt"].clone()).unwrap();
+    let renewed_at = issued_at + Duration::milliseconds(1);
+    renewed["leaseToken"] = json!(Uuid::new_v4());
+    renewed["packet"]["issuedAt"] = json!(renewed_at);
+    renewed["packet"]["expiresAt"] = json!(renewed_at + Duration::minutes(5));
+    sign(&mut renewed);
+    let task = id(&claim["packet"]["taskId"]);
+    let fixture = Fixture::start(vec![
+        reply(claim.clone()),
+        reply(claim.clone()),
+        reply(claim.clone()),
+        StatusCode::NO_CONTENT.into_response(),
+        reply(claim.clone()),
+        StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        StatusCode::NO_CONTENT.into_response(),
+        StatusCode::NOT_FOUND.into_response(),
+        reply(renewed.clone()),
+        reply(json!({"taskId": task, "eventId": Uuid::new_v4()})),
+    ])
+    .await;
+    let worker = Worker {
+        agent: id(&claim["packet"]["agentId"]),
+        starts: Arc::new(AtomicUsize::new(0)),
+        lookups: Arc::new(AtomicUsize::new(0)),
+    };
+    let state = std::env::temp_dir().join(format!("room-skill-dispatch-test-{}", Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
+    let corrupt_task = Uuid::new_v4();
+    let corrupt = state.join(format!("{corrupt_task}.json"));
+    let abandoned = state.join(format!(".pending-{}", Uuid::new_v4()));
+    for path in [&corrupt, &abandoned] {
+        std::fs::OpenOptions::new()
+            .mode(0o600)
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap()
+            .write_all(b"{")
+            .unwrap();
+    }
+    let dispatcher = || {
+        RoomSkillDispatcher::new(
+            RoomGatewayClient::with_fixture_token(fixture.origin.clone(), "fixture-workload"),
+            worker.clone(),
+            &state,
+        )
+        .unwrap()
+    };
+
+    let mut first = dispatcher();
+    assert!(
+        RoomSkillDispatcher::new(
+            RoomGatewayClient::with_fixture_token(fixture.origin.clone(), "fixture-workload"),
+            worker.clone(),
+            &state,
+        )
+        .is_err()
+    );
+    assert!(first.tick().await.unwrap().is_none());
+    assert!(!abandoned.exists());
+    assert!(!corrupt.exists());
+    assert!(state.join(format!("{corrupt_task}.blocked")).is_file());
+    drop(first);
+    let mut second = dispatcher();
+    assert!(second.tick().await.unwrap().is_none());
+    drop(second);
+    let mut third = dispatcher();
+    assert!(third.tick().await.unwrap().is_none());
+    drop(third);
+    let mut fourth = dispatcher();
+    assert_eq!(fourth.tick().await.unwrap().unwrap().task_id, task);
+    assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
+    let observed = fixture.records.lock().unwrap();
+    let submissions: Vec<_> = observed
+        .iter()
+        .filter(|record| record.path.ends_with("/complete"))
+        .collect();
+    assert_eq!(submissions.len(), 3);
+    assert_eq!(submissions[0].body, submissions[1].body);
+    assert_eq!(
+        submissions[2].body["updateId"],
+        submissions[0].body["updateId"]
+    );
+    assert_eq!(
+        submissions[2].body["outcome"],
+        submissions[0].body["outcome"]
+    );
+    assert_eq!(
+        submissions[2].body["contextDigest"],
+        renewed["packet"]["canonicalSha256"]
+    );
+    assert_eq!(
+        submissions[2].headers["x-thought-khoral-lease-token"],
+        renewed["leaseToken"].as_str().unwrap()
+    );
+    assert!(!state.join(format!("{task}.json")).exists());
+    drop(fourth);
+    std::fs::remove_dir_all(&state).unwrap();
+}
+
 #[test]
 fn v2_schema_pin_matches_the_reviewed_release_manifest() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("contracts/n2n.room.v2");

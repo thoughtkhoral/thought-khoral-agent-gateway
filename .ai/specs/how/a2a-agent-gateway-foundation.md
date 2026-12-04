@@ -54,6 +54,23 @@ Completion retries can use that record to recover the original receipt after
 the lease expires. The record carries the issuer, lease token and submission.
 Only the submission fields enter the request body.
 
+Each v2 dispatcher serves one admitted worker and exclusively locks a
+separate private checkpoint directory owned by the mediator UID. The durable task ID and a digest of the
+execution input bind worker receipts across lease renewals. Before starting
+work, the dispatcher rechecks the lease and saves its intent. An uncertain
+start only triggers receipt lookup. If a renewed lease still finds no
+worker receipt after the original attempt expired, the dispatcher closes
+the task with a content-free failure.
+
+The dispatcher saves a terminal submission before calling the room gateway.
+It rotates through active checkpoints and gives one recovery attempt a turn
+before polling for fresh work. A task-local conflict or corrupt checkpoint
+blocks further worker starts for that task. When an old lease is rejected,
+the dispatcher removes its credential and saved result. A fresh claim
+recovers the worker receipt only when the execution input is identical.
+The worker adapter must deduplicate the task ID before execution and keep
+the bound receipt available for recovery.
+
 ### Retained local reference integration
 
 1. A human requests one of the registered agent's allowed skills through an

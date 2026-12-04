@@ -29,4 +29,8 @@ pub mod conversation_dispatcher;
 pub mod conversation_validation;
 
 #[cfg(unix)]
+mod mediator_state;
+#[cfg(unix)]
 pub mod pi_mediator;
+#[cfg(unix)]
+pub mod room_skill_dispatcher;
