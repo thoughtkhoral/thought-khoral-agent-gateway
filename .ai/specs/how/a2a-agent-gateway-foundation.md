@@ -32,6 +32,30 @@ domain records remain independent of the dependency.
 
 ## Invocation and context flow
 
+### Controlled multi-agent room v2
+
+The opt-in mediator follows the
+[approved workspace design](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/controlled-multi-agent-mvp.md)
+and pins the [room v2 contracts release](https://github.com/thoughtkhoral/thought-khoral-contracts/releases/tag/n2n-room-v2.0.0).
+Its room-gateway client uses the existing workload credential and fixed
+origin for v2 claim, context reread and completion. A claim owns its lease
+token and binds to its issuing origin. The client checks that binding
+before sending any credential or task result.
+
+Before passing context to a worker, the mediator checks the assigned agent,
+lease lifetime, room and event bindings, and the canonical packet digest.
+A brief publisher receives invocation input alone. A summary skill receives
+one validated room-wide brief at or before the issued context revision.
+Context reread must preserve the original task, token and digest.
+Completion derives its binding from that claim and carries only the typed
+result and optional pinned delegation object. The mediator can save a
+prepared terminal submission in protected state and restore it after restart.
+Completion retries can use that record to recover the original receipt after
+the lease expires. The record carries the issuer, lease token and submission.
+Only the submission fields enter the request body.
+
+### Retained local reference integration
+
 1. A human requests one of the registered agent's allowed skills through an
    additive room contract.
 2. The room gateway authenticates and authorizes the human, persists the task

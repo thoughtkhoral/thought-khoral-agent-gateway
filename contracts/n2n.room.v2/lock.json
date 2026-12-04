@@ -1,0 +1,15 @@
+{
+  "contract": "n2n.room.v2",
+  "delegationProfile": "agent-delegation.v1",
+  "source": "https://github.com/thoughtkhoral/thought-khoral-contracts",
+  "tag": "n2n-room-v2.0.0",
+  "commit": "dc62294477dbcb0dfc6ad671911db7269d59c08a",
+  "archiveUrl": "https://github.com/thoughtkhoral/thought-khoral-contracts/releases/download/n2n-room-v2.0.0/thoughtkhoral-multi-agent-contracts-dc62294.tar.gz",
+  "archiveSha256": "a0fd477d00fff69431556adf51993b86c1ee00629cc43122d11f0ba3751be1f9",
+  "files": {
+    "schemas/agent-delegation-v1/delegation.schema.json": "ed4117bd562b90f2cf61fcb8933d7b2f6ac1e2c6d4068a0294f8f463ca6eaa19",
+    "schemas/room-v2/envelope.schema.json": "2a1ff9d328fe8576731144fe468867a87830904e713a8e4b2c9063c6b33c2fb5",
+    "schemas/room-v2/room-event.schema.json": "456160c45eeb855f4d96d5fd8a0748d467273d24a65bbd99901a7781e3289582",
+    "schemas/room-v2/rpc.schema.json": "2a7b4d533b88871053f6157aefa6bae0410b175f962c476243c6ffbd5a7bdfce"
+  }
+}
