@@ -85,6 +85,8 @@ pub struct GatewayConfig {
     allowed_handoff_hosts: BTreeSet<String>,
     poll_millis: u64,
     codex: Option<CodexConfig>,
+    #[cfg(unix)]
+    room_skills: Option<RoomSkillsConfig>,
 }
 
 impl GatewayConfig {
@@ -142,8 +144,24 @@ impl GatewayConfig {
 
         let codex =
             CodexConfig::parse(&environment, client_secret, reference_agent_inbound_secret)?;
+        #[cfg(unix)]
+        let room_skills = RoomSkillsConfig::parse(
+            &environment,
+            client_secret,
+            reference_agent_inbound_secret,
+            codex.as_ref(),
+        )?;
+        #[cfg(not(unix))]
+        if environment
+            .get("THOUGHT_KHORAL_ROOM_SKILLS_ENABLED")
+            .is_some_and(|value| value != "false")
+        {
+            return Err(ConfigError::InvalidRoomSkillsConfig);
+        }
         Ok(Self {
             codex,
+            #[cfg(unix)]
+            room_skills,
             room_gateway_origin,
             client_credentials: ClientCredentialsConfig {
                 token_url,
@@ -157,6 +175,11 @@ impl GatewayConfig {
 
     pub fn codex(&self) -> Option<&CodexConfig> {
         self.codex.as_ref()
+    }
+
+    #[cfg(unix)]
+    pub fn room_skills(&self) -> Option<&RoomSkillsConfig> {
+        self.room_skills.as_ref()
     }
 
     pub fn from_process_env() -> Result<Self, ConfigError> {
@@ -182,6 +205,8 @@ impl GatewayConfig {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("invalid room-skills opt-in, worker identity, credential, or state directory")]
+    InvalidRoomSkillsConfig,
     #[error(
         "invalid Codex opt-in, private state, credential, or reviewed model policy configuration"
     )]
@@ -218,6 +243,92 @@ pub enum ConfigError {
         minimum: u64,
         maximum: u64,
     },
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct RoomSkillsConfig {
+    brief_agent_id: uuid::Uuid,
+    brief_secret: String,
+    brief_dispatch_dir: std::path::PathBuf,
+    reference_dispatch_dir: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl std::fmt::Debug for RoomSkillsConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RoomSkillsConfig")
+            .field("brief_agent_id", &self.brief_agent_id)
+            .field("brief_dispatch_dir", &self.brief_dispatch_dir)
+            .field("reference_dispatch_dir", &self.reference_dispatch_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(unix)]
+impl RoomSkillsConfig {
+    fn parse(
+        env: &BTreeMap<String, String>,
+        client_secret: &str,
+        reference_secret: &str,
+        codex: Option<&CodexConfig>,
+    ) -> Result<Option<Self>, ConfigError> {
+        let invalid = ConfigError::InvalidRoomSkillsConfig;
+        match env
+            .get("THOUGHT_KHORAL_ROOM_SKILLS_ENABLED")
+            .map(String::as_str)
+        {
+            None | Some("false") => return Ok(None),
+            Some("true") => {}
+            _ => return Err(invalid),
+        }
+        let brief_agent_id = required(env, "THOUGHT_KHORAL_BRIEF_AGENT_ID")?
+            .parse::<uuid::Uuid>()
+            .map_err(|_| ConfigError::InvalidRoomSkillsConfig)?;
+        let brief_secret = required(env, "THOUGHT_KHORAL_BRIEF_AGENT_INBOUND_SECRET")?;
+        let brief_dispatch_dir =
+            std::path::PathBuf::from(required(env, "THOUGHT_KHORAL_BRIEF_DISPATCH_STATE_DIR")?);
+        let reference_dispatch_dir = std::path::PathBuf::from(required(
+            env,
+            "THOUGHT_KHORAL_REFERENCE_DISPATCH_STATE_DIR",
+        )?);
+        if brief_agent_id.is_nil()
+            || brief_agent_id == crate::reference_agent::REFERENCE_AGENT_ID
+            || !brief_secret.bytes().all(|byte| byte.is_ascii_graphic())
+            || brief_secret == client_secret
+            || brief_secret == reference_secret
+            || codex.is_some_and(|codex| {
+                brief_secret == codex.secret || brief_secret == codex.bridge_secret
+            })
+            || !brief_dispatch_dir.is_absolute()
+            || !reference_dispatch_dir.is_absolute()
+            || brief_dispatch_dir == reference_dispatch_dir
+        {
+            return Err(invalid);
+        }
+        Ok(Some(Self {
+            brief_agent_id,
+            brief_secret: brief_secret.to_owned(),
+            brief_dispatch_dir,
+            reference_dispatch_dir,
+        }))
+    }
+
+    pub fn brief_worker(
+        &self,
+    ) -> Result<crate::brief_agent::BriefAgentWorker, crate::room_skill_dispatcher::WorkerUnavailable>
+    {
+        crate::brief_agent::BriefAgentWorker::new(self.brief_agent_id, &self.brief_secret)
+    }
+
+    pub fn brief_dispatch_dir(&self) -> &std::path::Path {
+        &self.brief_dispatch_dir
+    }
+
+    pub fn reference_dispatch_dir(&self) -> &std::path::Path {
+        &self.reference_dispatch_dir
+    }
 }
 
 fn required<'a>(

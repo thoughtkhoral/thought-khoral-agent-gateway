@@ -23,6 +23,347 @@ use super::{
 };
 use crate::conversation_validation::canonical_bytes;
 
+#[cfg(all(unix, feature = "reference-agent-server"))]
+#[tokio::test]
+async fn reference_a2a_worker_cites_the_delegated_brief_after_restart() {
+    use crate::{
+        reference_agent::{REFERENCE_AGENT_ID, local_router, local_router_with_room_skills},
+        reference_room_skills::ReferenceRoomSkillWorker,
+        room_skill_dispatcher::{
+            RoomSkillDispatcher, RoomSkillWorker, WorkerBinding, WorkerReceipt,
+        },
+    };
+    use std::os::unix::fs::DirBuilderExt;
+
+    async fn serve(app: Router) -> (std::net::SocketAddr, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        (
+            address,
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
+        )
+    }
+
+    let mut claim = summary_claim();
+    let source = id(&claim["packet"]["input"]);
+    claim["packet"]["agentId"] = json!(REFERENCE_AGENT_ID);
+    claim["packet"]["parentTaskId"] = json!(Uuid::new_v4());
+    claim["packet"]["delegationRequestId"] = json!(Uuid::new_v4());
+    claim["packet"]["sourceEventId"] = json!(source);
+    claim["packet"]["events"][0]["payload"]["text"] = json!("Fixture marker is β37-62.");
+    sign(&mut claim);
+    let wire_claim = claim;
+    let broker = Fixture::start(vec![reply(wire_claim.clone())]).await;
+    let claim = broker
+        .client
+        .claim_room_skill(REFERENCE_AGENT_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    let packet = claim.packet();
+    let binding = WorkerBinding::from_packet(packet).unwrap();
+    let directory = std::env::temp_dir().join(format!("reference-agent-test-{}", Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .unwrap();
+    let secret = "reference-room-skill-test-secret";
+    let (legacy, legacy_server) = serve(local_router(secret)).await;
+    assert!(
+        ReferenceRoomSkillWorker::with_endpoint(secret, legacy)
+            .unwrap()
+            .require_ready()
+            .await
+            .is_err()
+    );
+    legacy_server.abort();
+
+    let (endpoint, server) =
+        serve(local_router_with_room_skills(secret, &directory).unwrap()).await;
+    let unauthorized = ReferenceRoomSkillWorker::with_endpoint("wrong-secret", endpoint).unwrap();
+    assert!(unauthorized.require_ready().await.is_err());
+    let worker = ReferenceRoomSkillWorker::with_endpoint(secret, endpoint).unwrap();
+    worker.require_ready().await.unwrap();
+    assert!(matches!(
+        worker.receipt(&binding).await.unwrap(),
+        WorkerReceipt::Absent
+    ));
+    let WorkerReceipt::Terminal(returned, outcome) = worker.start(&binding, packet).await.unwrap()
+    else {
+        panic!("expected a Reference Agent A2A terminal response");
+    };
+    assert_eq!(returned, binding);
+    let outcome = serde_json::to_value(outcome).unwrap();
+    assert_eq!(outcome["status"], "succeeded");
+    assert!(outcome["text"].as_str().unwrap().contains("β37-62"));
+    assert_eq!(outcome["citations"], json!([source]));
+    assert!(outcome.get("delegation").is_none());
+    assert!(!worker.accepts_outcome(
+        packet,
+        &RoomSkillOutcome::Succeeded {
+            text: "Unbound summary".into(),
+            citations: vec![source],
+            delegation: None,
+        }
+    ));
+    drop(worker);
+    drop(unauthorized);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    let (endpoint, server) =
+        serve(local_router_with_room_skills(secret, &directory).unwrap()).await;
+    let restarted = ReferenceRoomSkillWorker::with_endpoint(secret, endpoint).unwrap();
+    let WorkerReceipt::Terminal(returned, saved) = restarted.receipt(&binding).await.unwrap()
+    else {
+        panic!("expected the durable child receipt after restart");
+    };
+    assert_eq!(returned, binding);
+    assert_eq!(serde_json::to_value(saved).unwrap(), outcome);
+    let event_id = Uuid::new_v4();
+    let room = Fixture::start(vec![
+        reply(wire_claim),
+        reply(json!({"taskId": binding.task_id, "eventId": event_id})),
+    ])
+    .await;
+    let dispatch_dir = directory.join("dispatch");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dispatch_dir)
+        .unwrap();
+    let mut dispatcher = RoomSkillDispatcher::new(
+        RoomGatewayClient::with_fixture_token(room.origin.clone(), "fixture-workload"),
+        restarted,
+        &dispatch_dir,
+    )
+    .unwrap();
+    assert_eq!(dispatcher.tick().await.unwrap().unwrap().event_id, event_id);
+    {
+        let requests = room.records.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].path.ends_with("/complete"));
+        assert_eq!(requests[1].body["outcome"], outcome);
+    }
+    drop(dispatcher);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn brief_worker_binds_delegation_and_recovers_the_receipt_after_restart() {
+    use crate::{
+        brief_agent::{BriefAgentWorker, brief_agent_router},
+        room_skill_dispatcher::{
+            RoomSkillDispatcher, RoomSkillWorker, WorkerBinding, WorkerReceipt,
+        },
+    };
+    use std::os::unix::fs::DirBuilderExt;
+
+    let mut claim = summary_claim();
+    claim["packet"]["skillId"] = json!("request-summary");
+    sign(&mut claim);
+    let mut publication = claim.clone();
+    publication["packet"]["taskId"] = json!(Uuid::new_v4());
+    publication["packet"]["skillId"] = json!("publish-brief");
+    publication["packet"]["input"] = json!("Fixture published by the Brief Agent λ");
+    publication["packet"]["events"] = json!([]);
+    sign(&mut publication);
+    let agent = id(&claim["packet"]["agentId"]);
+    let source = id(&claim["packet"]["input"]);
+    let target = Uuid::new_v4();
+    let broker = Fixture::start(vec![reply(claim.clone()), reply(publication)]).await;
+    let claimed = broker
+        .client
+        .claim_room_skill(agent)
+        .await
+        .unwrap()
+        .unwrap();
+    let publication = broker
+        .client
+        .claim_room_skill(agent)
+        .await
+        .unwrap()
+        .unwrap();
+    let packet = claimed.packet();
+    let binding = WorkerBinding::from_packet(packet).unwrap();
+    let publish_binding = WorkerBinding::from_packet(publication.packet()).unwrap();
+    let directory = std::env::temp_dir().join(format!("brief-agent-test-{}", Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .unwrap();
+    let secret = "brief-test-secret";
+    let router = || brief_agent_router(agent, target, secret, &directory).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let app = router();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = BriefAgentWorker::with_endpoint(agent, secret, endpoint).unwrap();
+    let unauthorized =
+        BriefAgentWorker::with_endpoint(agent, "incorrect-secret", endpoint).unwrap();
+    assert!(unauthorized.start(&binding, packet).await.is_err());
+    assert!(matches!(
+        client.receipt(&binding).await.unwrap(),
+        WorkerReceipt::Absent
+    ));
+    assert!(client.start(&publish_binding, packet).await.is_err());
+    assert!(client.start(&binding, publication.packet()).await.is_err());
+    let WorkerReceipt::Terminal(published, result) = client
+        .start(&publish_binding, publication.packet())
+        .await
+        .unwrap()
+    else {
+        panic!("expected a terminal publication receipt");
+    };
+    assert_eq!(published, publish_binding);
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        json!({
+            "status": "succeeded", "text": "Fixture published by the Brief Agent λ", "citations": []
+        })
+    );
+    let WorkerReceipt::Terminal(returned, result) = client.start(&binding, packet).await.unwrap()
+    else {
+        panic!("expected a terminal delegation receipt");
+    };
+    assert_eq!(returned, binding);
+    let result = serde_json::to_value(result).unwrap();
+    assert_eq!(result["citations"], json!([source]));
+    assert_eq!(result["delegation"]["targetAgentId"], json!(target));
+    assert_eq!(result["delegation"]["skillId"], "summarize-context");
+    assert_eq!(result["delegation"]["sourceEventId"], json!(source));
+    assert!(!id(&result["delegation"]["requestId"]).is_nil());
+
+    drop(client);
+    drop(unauthorized);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let app = router();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = BriefAgentWorker::with_endpoint(agent, secret, endpoint).unwrap();
+    let WorkerReceipt::Terminal(returned, recovered) = client.receipt(&binding).await.unwrap()
+    else {
+        panic!("expected a saved terminal receipt");
+    };
+    assert_eq!(returned, binding);
+    assert_eq!(serde_json::to_value(recovered).unwrap(), result);
+    let mismatched = WorkerBinding {
+        input_digest: "0".repeat(64),
+        ..binding.clone()
+    };
+    assert!(client.receipt(&mismatched).await.is_err());
+
+    let denied = json!({
+        "taskId": binding.task_id, "eventId": Uuid::new_v4(),
+        "delegation": {"status": "denied", "code": "delegation_denied"}
+    });
+    let broker = Fixture::start(vec![reply(claim), reply(denied)]).await;
+    let dispatch_state = directory.join("dispatch");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dispatch_state)
+        .unwrap();
+    let mut dispatcher = RoomSkillDispatcher::new(
+        RoomGatewayClient::with_fixture_token(broker.origin.clone(), "fixture-workload"),
+        client,
+        &dispatch_state,
+    )
+    .unwrap();
+    let receipt = dispatcher.tick().await.unwrap().unwrap();
+    assert_eq!(receipt.task_id, binding.task_id);
+    assert_eq!(
+        receipt.delegation,
+        Some(DelegationReceipt::Denied {
+            code: super::room_skills::DelegationDenial::DelegationDenied,
+        })
+    );
+    {
+        let observed = broker.records.lock().unwrap();
+        assert_eq!(observed.len(), 2);
+        assert!(observed[1].path.ends_with("/complete"));
+        assert_eq!(observed[1].body["outcome"], result);
+    }
+    drop(dispatcher);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn brief_adapter_rejects_receipts_from_another_execution() {
+    use crate::{
+        brief_agent::BriefAgentWorker,
+        room_skill_dispatcher::{RoomSkillWorker, WorkerBinding},
+    };
+
+    let mut claim = summary_claim();
+    claim["packet"]["skillId"] = json!("request-summary");
+    sign(&mut claim);
+    let agent = id(&claim["packet"]["agentId"]);
+    let lease = claim["leaseToken"].clone();
+    let broker = Fixture::start(vec![reply(claim)]).await;
+    let claimed = broker
+        .client
+        .claim_room_skill(agent)
+        .await
+        .unwrap()
+        .unwrap();
+    let packet = claimed.packet();
+    let binding = WorkerBinding::from_packet(packet).unwrap();
+    let wrong_task = WorkerBinding {
+        task_id: Uuid::new_v4(),
+        ..binding.clone()
+    };
+    let wrong_agent = WorkerBinding {
+        agent_id: Uuid::new_v4(),
+        ..binding.clone()
+    };
+    let wrong_digest = WorkerBinding {
+        input_digest: "0".repeat(64),
+        ..binding.clone()
+    };
+    let fixture = Fixture::start(
+        [wrong_task, wrong_agent, wrong_digest]
+            .into_iter()
+            .map(|binding| {
+                reply(json!({
+                    "binding": binding, "outcome": {"status": "failed", "code": "execution_failed"}
+                }))
+            })
+            .collect(),
+    )
+    .await;
+    let endpoint = format!("127.0.0.1:{}", fixture.origin.port().unwrap())
+        .parse()
+        .unwrap();
+    let client = BriefAgentWorker::with_endpoint(agent, "brief-test-secret", endpoint).unwrap();
+    assert!(client.start(&binding, packet).await.is_err());
+    assert!(client.receipt(&binding).await.is_err());
+    assert!(client.receipt(&binding).await.is_err());
+    let observed = fixture.records.lock().unwrap();
+    assert_eq!(observed.len(), 3);
+    assert_eq!(
+        observed[0].headers["authorization"],
+        "Bearer brief-test-secret"
+    );
+    assert!(
+        !observed[0]
+            .headers
+            .contains_key("x-thought-khoral-lease-token")
+    );
+    assert!(
+        !observed[0]
+            .body
+            .to_string()
+            .contains(lease.as_str().unwrap())
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn dispatcher_recovers_worker_and_broker_responses_without_starting_twice() {

@@ -9,8 +9,18 @@ use uuid::Uuid;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let config = GatewayConfig::from_process_env()?;
-
     let bearer_secret = std::env::var("THOUGHT_KHORAL_REFERENCE_AGENT_INBOUND_SECRET")?;
+    #[cfg(unix)]
+    tokio::try_join!(
+        run_legacy(&config, &bearer_secret),
+        run_room_skills(&config, &bearer_secret)
+    )?;
+    #[cfg(not(unix))]
+    run_legacy(&config, &bearer_secret).await?;
+    Ok(())
+}
+
+async fn run_legacy(config: &GatewayConfig, bearer_secret: &str) -> Result<(), Box<dyn Error>> {
     // Discovery and invocation use only the pinned loopback URL and the
     // dedicated inbound secret. The server validates the same secret. This is
     // deliberately distinct from the Keycloak client credential in `config`.
@@ -19,7 +29,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .resolve_pinned_card()
         .await?
         .with_allowed_handoff_hosts(config.allowed_handoff_hosts().clone());
-    let room_gateway = RoomGatewayClient::from_config(&config)?;
+    let room_gateway = RoomGatewayClient::from_config(config)?;
 
     println!(
         "dispatching pinned local Agent Card for {} ({})",
@@ -33,7 +43,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     if let Some(codex) = config.codex() {
         let conversations = ConversationDispatcher::new(
-            RoomGatewayClient::from_config(&config)?,
+            RoomGatewayClient::from_config(config)?,
             codex.worker_client()?,
             codex.state_dir().to_path_buf(),
             Uuid::new_v4().to_string(),
@@ -65,5 +75,48 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .run_forever(Duration::from_millis(config.poll_millis()))
             .await?;
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn run_room_skills(
+    config: &GatewayConfig,
+    reference_secret: &str,
+) -> Result<(), Box<dyn Error>> {
+    use thought_khoral_agent_gateway::{
+        reference_room_skills::ReferenceRoomSkillWorker, room_skill_dispatcher::RoomSkillDispatcher,
+    };
+
+    let Some(profile) = config.room_skills() else {
+        return std::future::pending().await;
+    };
+    let brief = profile.brief_worker()?;
+    let reference = ReferenceRoomSkillWorker::new(reference_secret)?;
+    tokio::try_join!(
+        async {
+            brief.require_ready().await.map_err(|_| {
+                std::io::Error::other("Brief Agent readiness or identity check failed")
+            })
+        },
+        async {
+            reference.require_ready().await.map_err(|_| {
+                std::io::Error::other(
+                    "Reference Agent room-skills readiness or identity check failed",
+                )
+            })
+        },
+    )?;
+    let mut brief = RoomSkillDispatcher::new(
+        RoomGatewayClient::from_config(config)?,
+        brief,
+        profile.brief_dispatch_dir(),
+    )?;
+    let mut reference = RoomSkillDispatcher::new(
+        RoomGatewayClient::from_config(config)?,
+        reference,
+        profile.reference_dispatch_dir(),
+    )?;
+    let interval = Duration::from_millis(config.poll_millis());
+    tokio::try_join!(brief.run_forever(interval), reference.run_forever(interval))?;
     Ok(())
 }

@@ -29,7 +29,7 @@ pub struct WorkerBinding {
 }
 
 impl WorkerBinding {
-    fn from_packet(packet: &RoomSkillPacket) -> Result<Self, DispatchError> {
+    pub(crate) fn from_packet(packet: &RoomSkillPacket) -> Result<Self, DispatchError> {
         let value = json!({
             "taskId": packet.task_id, "roomId": packet.room_id, "requesterId": packet.requester_id,
             "agentId": packet.agent_id, "skillId": packet.skill_id, "input": packet.input,
@@ -67,6 +67,11 @@ pub trait RoomSkillWorker: Send + Sync {
         binding: &WorkerBinding,
         packet: &RoomSkillPacket,
     ) -> Result<WorkerReceipt, WorkerUnavailable>;
+
+    /// Apply worker-specific result checks before preparing a broker completion.
+    fn accepts_outcome(&self, _packet: &RoomSkillPacket, _outcome: &RoomSkillOutcome) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -216,6 +221,17 @@ impl<W: RoomSkillWorker> RoomSkillDispatcher<W> {
         self.advance(&claim, &mut record).await
     }
 
+    pub async fn run_forever(&mut self, poll_interval: Duration) -> Result<(), DispatchError> {
+        loop {
+            match self.tick().await {
+                Ok(_) => {}
+                Err(DispatchError::Broker(error)) if error.is_retryable() => {}
+                Err(error) => return Err(error),
+            }
+            tokio::time::sleep(poll_interval).await;
+        }
+    }
+
     async fn advance(
         &self,
         claim: &RoomSkillClaim,
@@ -289,7 +305,10 @@ impl<W: RoomSkillWorker> RoomSkillDispatcher<W> {
                 }
                 Ok(None)
             }
-            WorkerReceipt::Terminal(binding, outcome) if binding == record.binding => {
+            WorkerReceipt::Terminal(binding, outcome)
+                if binding == record.binding
+                    && self.worker.accepts_outcome(claim.packet(), &outcome) =>
+            {
                 self.finish(claim, record, outcome).await
             }
             _ => {

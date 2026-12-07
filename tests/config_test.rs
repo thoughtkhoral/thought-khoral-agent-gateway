@@ -2,6 +2,50 @@ use std::collections::BTreeMap;
 
 use thought_khoral_agent_gateway::GatewayConfig;
 
+#[cfg(unix)]
+#[test]
+fn room_skills_startup_requires_distinct_workers_and_state() {
+    let mut environment = test_env("http://127.0.0.1:9090", "allowed.example");
+    assert!(
+        GatewayConfig::parse(environment.clone())
+            .unwrap()
+            .room_skills()
+            .is_none()
+    );
+    environment.insert("THOUGHT_KHORAL_ROOM_SKILLS_ENABLED".into(), "true".into());
+    assert!(GatewayConfig::parse(environment.clone()).is_err());
+    for (name, value) in [
+        ("BRIEF_AGENT_ID", "da825da3-8903-4743-a09f-b9ce0388c4fc"),
+        (
+            "BRIEF_AGENT_INBOUND_SECRET",
+            "test-brief-agent-inbound-secret",
+        ),
+        ("BRIEF_DISPATCH_STATE_DIR", "/state/brief"),
+        ("REFERENCE_DISPATCH_STATE_DIR", "/state/reference"),
+    ] {
+        environment.insert(format!("THOUGHT_KHORAL_{name}"), value.into());
+    }
+    assert!(
+        GatewayConfig::parse(environment.clone())
+            .unwrap()
+            .room_skills()
+            .is_some()
+    );
+    for (name, value) in [
+        ("BRIEF_AGENT_ID", "74686f75-6768-746b-686f-72616c000003"),
+        (
+            "BRIEF_AGENT_INBOUND_SECRET",
+            "test-reference-agent-inbound-secret",
+        ),
+        ("REFERENCE_DISPATCH_STATE_DIR", "/state/brief"),
+        ("REFERENCE_DISPATCH_STATE_DIR", "relative"),
+    ] {
+        let mut invalid = environment.clone();
+        invalid.insert(format!("THOUGHT_KHORAL_{name}"), value.into());
+        assert!(GatewayConfig::parse(invalid).is_err(), "{name}");
+    }
+}
+
 #[test]
 fn unsupported_lease_and_rate_settings_are_rejected() {
     for key in [

@@ -23,7 +23,7 @@ pub enum RoomSkill {
     SummarizeContext,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RoomSkillPacket {
     pub task_id: Uuid,
@@ -387,24 +387,34 @@ fn validate_claim(
         canonical_bytes(&preimage).map_err(|_| RoomClientError::InvalidRoomSkillResponse)?;
     let wire: WireClaim =
         serde_json::from_value(value).map_err(|_| RoomClientError::InvalidRoomSkillResponse)?;
-    let claim = RoomSkillClaim {
+    if wire.lease_token.is_nil()
+        || canonical.len() > MAX_PACKET_BYTES
+        || wire.packet.canonical_sha256 != format!("{:x}", Sha256::digest(canonical))
+    {
+        return Err(invalid);
+    }
+    validate_room_skill_packet(&wire.packet, agent_id)?;
+    Ok(RoomSkillClaim {
         packet: wire.packet,
         lease_token: wire.lease_token,
         issuer: issuer.to_owned(),
-    };
-    let packet = claim.packet();
+    })
+}
+
+pub(crate) fn validate_room_skill_packet(
+    packet: &RoomSkillPacket,
+    agent_id: Uuid,
+) -> Result<(), RoomClientError> {
+    let invalid = RoomClientError::InvalidRoomSkillResponse;
     let now = Utc::now();
-    if canonical.len() > MAX_PACKET_BYTES
-        || packet.canonical_sha256 != format!("{:x}", Sha256::digest(canonical))
-        || [
-            claim.lease_token,
-            packet.task_id,
-            packet.room_id,
-            packet.requester_id,
-            packet.agent_id,
-        ]
-        .iter()
-        .any(Uuid::is_nil)
+    if [
+        packet.task_id,
+        packet.room_id,
+        packet.requester_id,
+        packet.agent_id,
+    ]
+    .iter()
+    .any(Uuid::is_nil)
         || packet.agent_id != agent_id
         || packet.context_revision == 0
         || packet.issued_at > now
@@ -431,11 +441,11 @@ fn validate_claim(
     }
 
     match (packet.skill_id, packet.events.as_slice()) {
-        (RoomSkill::PublishBrief, []) => Ok(claim),
+        (RoomSkill::PublishBrief, []) => Ok(()),
         (RoomSkill::RequestSummary | RoomSkill::SummarizeContext, [brief])
             if is_room_brief(packet, brief) =>
         {
-            Ok(claim)
+            Ok(())
         }
         _ => Err(invalid),
     }
