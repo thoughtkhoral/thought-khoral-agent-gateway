@@ -269,6 +269,15 @@ pub fn local_router(secret: impl Into<String>) -> Router {
         ))
 }
 
+#[cfg(all(unix, feature = "reference-agent-server"))]
+pub fn local_router_with_room_skills(
+    secret: &str,
+    directory: &std::path::Path,
+) -> std::io::Result<Router> {
+    let room_skills = crate::reference_room_skills::server::router(secret, directory)?;
+    Ok(local_router(secret).merge(room_skills))
+}
+
 #[cfg(feature = "reference-agent-server")]
 struct ReferenceAgentExecutor;
 

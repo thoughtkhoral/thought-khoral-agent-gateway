@@ -15,6 +15,12 @@ use crate::{
 
 const LEASE_TOKEN_HEADER: &str = "x-thought-khoral-lease-token";
 
+pub mod room_skills;
+
+#[cfg(test)]
+#[path = "room_client/room_skills_tests.rs"]
+mod room_skills_tests;
+
 #[async_trait]
 trait ServiceTokenProvider: Send + Sync {
     /// Obtains only a workload/client-credentials token. This API has no
@@ -297,6 +303,12 @@ pub enum RoomClientError {
     InvalidConfiguredOrigin,
     #[error("invalid or oversized conversation response")]
     InvalidConversationResponse,
+    #[error("invalid or oversized room skill response")]
+    InvalidRoomSkillResponse,
+    #[error("invalid room skill completion")]
+    InvalidRoomSkillCompletion,
+    #[error("room skill lease belongs to a different gateway")]
+    WrongRoomSkillIssuer,
     #[error("Keycloak returned an empty service access token")]
     EmptyServiceToken,
     #[error("HTTP client request failed")]

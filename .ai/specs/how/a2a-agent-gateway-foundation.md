@@ -32,6 +32,92 @@ domain records remain independent of the dependency.
 
 ## Invocation and context flow
 
+### Controlled multi-agent room v2
+
+The opt-in mediator follows the
+[approved workspace design](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/controlled-multi-agent-mvp.md)
+and pins the [room v2 contracts release](https://github.com/thoughtkhoral/thought-khoral-contracts/releases/tag/n2n-room-v2.0.0).
+Its room-gateway client uses the existing workload credential and fixed
+origin for v2 claim, context reread and completion. A claim owns its lease
+token and binds to its issuing origin. The client checks that binding
+before sending any credential or task result.
+
+Before passing context to a worker, the mediator checks the assigned agent,
+lease lifetime, room and event bindings, and the canonical packet digest.
+A brief publisher receives invocation input alone. A summary skill receives
+one validated room-wide brief at or before the issued context revision.
+Context reread must preserve the original task, token and digest.
+Completion derives its binding from that claim and carries only the typed
+result and optional pinned delegation object. The mediator can save a
+prepared terminal submission in protected state and restore it after restart.
+Completion retries can use that record to recover the original receipt after
+the lease expires. The record carries the issuer, lease token and submission.
+Only the submission fields enter the request body.
+
+Each v2 dispatcher serves one admitted worker and exclusively locks a
+separate private checkpoint directory owned by the mediator UID. The durable
+task ID and a digest of the execution input bind worker receipts across
+lease renewals. Before starting work, the dispatcher rechecks the lease and
+saves its intent. An uncertain
+start only triggers receipt lookup. If a renewed lease still finds no
+worker receipt after the original attempt expired, the dispatcher closes
+the task with a content-free failure.
+
+The dispatcher saves a terminal submission before calling the room gateway.
+It rotates through active checkpoints and gives one recovery attempt a turn
+before polling for fresh work. A task-local conflict or corrupt checkpoint
+blocks further worker starts for that task. When an old lease is rejected,
+the dispatcher removes its credential and saved result. A fresh claim
+recovers the worker receipt only when the execution input is identical.
+The worker adapter must deduplicate the task ID before execution and keep
+the bound receipt available for recovery.
+
+The Brief Agent runs as a separate executable on `127.0.0.1:9094`. Its
+`/internal/v1/brief-agent/start` and `/internal/v1/brief-agent/receipt` routes
+require a dedicated inbound bearer and bind to the configured agent ID,
+durable task ID and execution input digest. The mediator sends the admitted
+packet without a room-gateway lease token. The worker saves a reservation
+before computing the result and persists the terminal receipt before replying.
+If recovery finds a reservation without a terminal receipt, it records a
+content-free failure. The worker has no room API credentials.
+
+The worker reads `THOUGHT_KHORAL_BRIEF_AGENT_ID`,
+`THOUGHT_KHORAL_BRIEF_AGENT_SUMMARY_TARGET_ID`, its dedicated
+`THOUGHT_KHORAL_BRIEF_AGENT_INBOUND_SECRET`, and
+`THOUGHT_KHORAL_BRIEF_AGENT_STATE_DIR`. Build its image from the gateway
+repository root with `containers/brief-agent.Containerfile` and Podman's
+`--format docker` to retain the embedded health check. Mount private
+persistent state owned by UID 10026 and keep the worker on the mediator's
+loopback network namespace. The authenticated `/healthz` route reports
+readiness once the worker holds the state directory lock.
+
+The Reference Agent serves the v2 `summarize-context` skill through A2A on
+`127.0.0.1:9090/room-v2/jsonrpc` when its deployment sets
+`THOUGHT_KHORAL_REFERENCE_AGENT_ROOM_SKILLS_STATE_DIR` to an absolute private
+directory. The v2 executor reads the single authorized `publish-brief` event,
+returns a bounded text summary with that event's citation, and saves one
+terminal receipt per durable task ID. The adapter checks the A2A task ID,
+execution input digest, and receipt binding. The dispatcher also checks
+the summary text and citation against the authorized packet on recovery.
+The same Reference Agent inbound bearer protects the v2 A2A endpoint,
+`/internal/v1/reference-agent/receipt`, and
+`/internal/v1/reference-agent/healthz`. The retained Agent Card and JSON-RPC
+route continue to serve the v1 skills.
+
+On the agent gateway, set `THOUGHT_KHORAL_ROOM_SKILLS_ENABLED=true` and
+provide `THOUGHT_KHORAL_BRIEF_AGENT_ID`,
+`THOUGHT_KHORAL_BRIEF_AGENT_INBOUND_SECRET`,
+`THOUGHT_KHORAL_BRIEF_DISPATCH_STATE_DIR`, and
+`THOUGHT_KHORAL_REFERENCE_DISPATCH_STATE_DIR`. The two dispatcher directories
+are absolute, private, and owned by the gateway UID. The gateway checks
+both ready responses for their configured worker IDs before polling. The
+Brief Agent's `THOUGHT_KHORAL_BRIEF_AGENT_SUMMARY_TARGET_ID` must match the
+Reference Agent's pinned ID `74686f75-6768-746b-686f-72616c000003`. Each
+dispatcher keeps its own checkpoint lock and uses the gateway's existing
+room workload credential. The workers use only their inbound credentials.
+
+### Retained local reference integration
+
 1. A human requests one of the registered agent's allowed skills through an
    additive room contract.
 2. The room gateway authenticates and authorizes the human, persists the task

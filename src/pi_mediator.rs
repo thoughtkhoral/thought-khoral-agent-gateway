@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{
-    collections::HashMap,
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{OpenOptionsExt, PermissionsExt},
-    },
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use std::{collections::HashMap, io, path::Path, sync::LazyLock};
 
 use chrono::{DateTime, Utc};
 use jsonschema::Resource;
@@ -24,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     config::pi_room_client_config,
     conversation_validation::{canonical_bytes, parse_json},
+    mediator_state::CheckpointStore,
     room_client::{RoomClientError, RoomGatewayClient, secure_http_client},
 };
 
@@ -154,55 +145,27 @@ impl Claim {
     }
 }
 
-struct Checkpoint {
-    directory: PathBuf,
-    _lock: File,
-}
+struct Checkpoint(CheckpointStore);
 
 impl Checkpoint {
     fn open(directory: &Path) -> Result<Self, PiError> {
-        let metadata = fs::symlink_metadata(directory)?;
-        if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
-            return Err(PiError::Configuration);
-        }
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(directory.join("mediator.lock"))?;
-        // Hold the advisory lock for the lifetime of this mediator process.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        Ok(Self {
-            directory: directory.to_owned(),
-            _lock: lock,
+        CheckpointStore::open(directory).map(Self).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidInput {
+                PiError::Configuration
+            } else {
+                error.into()
+            }
         })
     }
     fn load(&self) -> Result<Option<Pending>, PiError> {
-        use std::io::Read;
-        let path = self.directory.join("pending.json");
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
-            return Err(PiError::Protocol);
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_RESPONSE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_RESPONSE_BYTES {
-            return Err(PiError::Protocol);
-        }
+        let bytes = self.0.read("pending.json").map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                PiError::Protocol
+            } else {
+                error.into()
+            }
+        })?;
+        let Some(bytes) = bytes else { return Ok(None) };
         let value = parse_json(&bytes).map_err(|_| PiError::Protocol)?;
         let pending: Pending = serde_json::from_value(value).map_err(|_| PiError::Protocol)?;
         pending.claim.validate()?;
@@ -212,28 +175,11 @@ impl Checkpoint {
         Ok(Some(pending))
     }
     fn save(&self, pending: &Pending) -> Result<(), PiError> {
-        let tmp = self.directory.join(format!(".pending-{}", Uuid::new_v4()));
         let bytes = serde_json::to_vec(pending).map_err(|_| PiError::Protocol)?;
-        let written = (|| -> io::Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(&tmp, self.directory.join("pending.json"))?;
-            File::open(&self.directory)?.sync_all()
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
-        Ok(written?)
+        Ok(self.0.write("pending.json", &bytes)?)
     }
     fn clear(&self) -> Result<(), PiError> {
-        fs::remove_file(self.directory.join("pending.json"))?;
-        File::open(&self.directory)?.sync_all()?;
-        Ok(())
+        Ok(self.0.remove("pending.json")?)
     }
 }
 

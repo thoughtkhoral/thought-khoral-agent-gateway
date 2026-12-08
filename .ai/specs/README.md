@@ -7,6 +7,15 @@ pinned Codex mediator. This source tree also includes the standalone Pi
 dispatcher for the opt-in room text-turn profile.
 [Workspace source and acceptance map](https://github.com/thoughtkhoral/thought-khoral/blob/main/.ai/specs/how/workspace-state.md)
 
+## Controlled room v2
+
+The agent gateway provides the opt-in room v2 dispatcher for the standalone
+Brief Agent and the Reference Agent A2A brief summary path. Both workers
+use task-bound durable receipts and authenticate before the gateway polls
+for room v2 tasks. The December 8 packaged rehearsal exercised both paths.
+The [agent gateway How](how/a2a-agent-gateway-foundation.md) describes startup and receipt recovery.
+[Room v2 rehearsal](https://github.com/thoughtkhoral/thought-khoral-platform/blob/595fd84201a0a17b3097884db346a4406386a516/docs/room-v2-rehearsal-2026-12-08.md)
+
 ## Pi room text-turn candidate
 
 The Pi dispatcher claims authenticated broker tasks and invokes the pinned
