@@ -9,7 +9,7 @@ bound receipts after uncertain delivery. Its two-human mock fixture passed on
 candidate commit `b7e1377`.
 [Project specifications](.ai/specs/README.md#current-applicability) · [Documentation index](docs/README.md)
 
-This review branch adds the opt-in room v2 dispatcher for the standalone
+The agent gateway provides the opt-in room v2 dispatcher for the standalone
 Brief Agent and the Reference Agent A2A brief summary path. Both workers
 use task-bound durable receipts and authenticate before the gateway polls
 for room v2 tasks. The December 8 packaged rehearsal exercised both paths.
