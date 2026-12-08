@@ -9,6 +9,13 @@ bound receipts after uncertain delivery. Its two-human mock fixture passed on
 candidate commit `b7e1377`.
 [Project specifications](.ai/specs/README.md#current-applicability) · [Documentation index](docs/README.md)
 
+This review branch adds the opt-in room v2 dispatcher for the standalone
+Brief Agent and the Reference Agent A2A brief summary path. Both workers
+use task-bound durable receipts and authenticate before the gateway polls
+for room v2 tasks. The December 8 packaged rehearsal exercised both paths.
+See the [agent gateway How](.ai/specs/how/a2a-agent-gateway-foundation.md) for configuration.
+[Room v2 rehearsal](https://github.com/thoughtkhoral/thought-khoral-platform/blob/595fd84201a0a17b3097884db346a4406386a516/docs/room-v2-rehearsal-2026-12-08.md)
+
 [Project documentation](docs/README.md) · [Documentation requirements](.ai/specs/what/public-documentation.md)
 
 <a id="current-workspace-context--2026-11-20"></a>
